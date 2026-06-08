@@ -1,0 +1,92 @@
+#!/bin/bash
+
+# =====================================================================
+# TRABALHO FINAL - SEGURANÇA EM REDES (TOPOLOGIA 2)
+# Disciplina: Segurança de Redes
+# Prof. Joilson Alves Junior
+# =====================================================================
+
+echo "Carregando as regras do firewall..."
+
+# ---------------------------------------------------------------------
+# REQUISITO 2: Ativar o roteamento entre as placas de rede do Firewall
+# ---------------------------------------------------------------------
+echo 1 > /proc/sys/net/ipv4/ip_forward
+
+# Definindo variáveis para facilitar a manutenção
+IF_INTERNA="eth0"
+IF_EXTERNA="eth1"
+
+REDE_VLAN10="192.168.10.0/24"
+REDE_VLAN20="192.168.20.0/24"
+REDE_VLAN30="192.168.30.0/24"
+REDE_VLAN40="192.168.40.0/24"
+
+# ---------------------------------------------------------------------
+# REQUISITO 3: Limpar todas as regras das tabelas FILTER e NAT
+# ---------------------------------------------------------------------
+iptables -F
+iptables -X
+iptables -t nat -F
+iptables -t nat -X
+iptables -t mangle -F
+iptables -t mangle -X
+
+# ---------------------------------------------------------------------
+# REQUISITO 4: Política padrão restritiva (DROP)
+# ---------------------------------------------------------------------
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 1: Tornar o Firewall stateful (INPUT e FORWARD)
+# ---------------------------------------------------------------------
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -i lo -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 5: SSH (porta 22) para a máquina do firewall pelas VLANs 10 e 40
+# ---------------------------------------------------------------------
+iptables -A INPUT -p tcp -s $REDE_VLAN10 --dport 22 -m conntrack --ctstate NEW -j ACCEPT
+iptables -A INPUT -p tcp -s $REDE_VLAN40 --dport 22 -m conntrack --ctstate NEW -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 6: Clientes da VLAN 20 acessam HTTP (80) e HTTPS (443) na VLAN 30
+# ---------------------------------------------------------------------
+iptables -A FORWARD -p tcp -s $REDE_VLAN20 -d $REDE_VLAN30 --dport 80 -m conntrack --ctstate NEW -j ACCEPT
+iptables -A FORWARD -p tcp -s $REDE_VLAN20 -d $REDE_VLAN30 --dport 443 -m conntrack --ctstate NEW -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 7: Clientes da VLAN 40 acessam MySQL (3306) na VLAN 10
+# ---------------------------------------------------------------------
+iptables -A FORWARD -p tcp -s $REDE_VLAN40 -d $REDE_VLAN10 --dport 3306 -m conntrack --ctstate NEW -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 8: Permitir ICMP (ping) entre todas as VLANs e para a Internet
+# ---------------------------------------------------------------------
+# Entre as VLANs (tráfego interno passando pelo firewall)
+iptables -A FORWARD -p icmp --icmp-type echo-request -j ACCEPT
+
+# Para o próprio firewall e respostas do firewall
+iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 9: Todos os clientes acessam HTTP (80) e HTTPS (443) na Internet
+# ---------------------------------------------------------------------
+iptables -A FORWARD -p tcp -i $IF_INTERNA -o $IF_EXTERNA --dport 80 -m conntrack --ctstate NEW -j ACCEPT
+iptables -A FORWARD -p tcp -i $IF_INTERNA -o $IF_EXTERNA --dport 443 -m conntrack --ctstate NEW -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 10: Todos os clientes acessam a porta 53 (UDP - DNS) na Internet
+# ---------------------------------------------------------------------
+iptables -A FORWARD -p udp -i $IF_INTERNA -o $IF_EXTERNA --dport 53 -m conntrack --ctstate NEW -j ACCEPT
+iptables -A FORWARD -p tcp -i $IF_INTERNA -o $IF_EXTERNA --dport 53 -m conntrack --ctstate NEW -j ACCEPT
+
+# ---------------------------------------------------------------------
+# REQUISITO 11: Implementar o NAT (Masquerade na interface externa)
+# ---------------------------------------------------------------------
+iptables -t nat -A POSTROUTING -o $IF_EXTERNA -j MASQUERADE
+
+echo "Regras aplicadas com sucesso!"
